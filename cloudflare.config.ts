@@ -7,7 +7,7 @@ export default defineConfig(({ mode }) => {
     entrypoint,
     compatibilityDate: '2026-10-27',
     compatibilityFlags: ['nodejs_compat'],
-    domains: ['index.onya.cc', 'index.yaemiko.lol'],
+    domains: ['index.onya.cc'],
     workersDev: false,
     previewUrls: false,
     exports: { DashboardStore: exports.durableObject({ storage: 'sqlite' }) },

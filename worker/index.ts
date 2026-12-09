@@ -1,22 +1,11 @@
 import { env } from 'cloudflare:workers'
 import { emptyDashboard, validateDashboard, websiteUrl, withQuotaSection } from '../shared/dashboard'
-import { hashPassword, sameSecret, signSession, verifySession } from './auth'
+import { authenticated } from './access'
 import { accountUsage } from './account-usage'
 export { DashboardStore } from './dashboard-store'
 
 const json = (data: unknown, status = 200, headers: HeadersInit = {}) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store', ...headers } })
-const cookieName = '__Host-home-nav'
 const dashboardStore = () => env.DASHBOARD_STORE.getByName('personal-dashboard')
-const isLocal = (request: Request) => ['localhost', '127.0.0.1'].includes(new URL(request.url).hostname)
-async function authenticated(request: Request): Promise<boolean> {
-  const token = request.headers.get('Cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith(cookieName + '='))?.slice(cookieName.length + 1)
-  return !!token && verifySession(token, env.SESSION_SECRET, await dashboardStore().getEpoch())
-}
-async function passwordMatches(password: string, saved: string | undefined): Promise<boolean> {
-  if (!saved) return sameSecret(password, env.ADMIN_PASSWORD)
-  const { salt, hash } = JSON.parse(saved) as { salt: string; hash: string }
-  return sameSecret(await hashPassword(password, salt), hash)
-}
 async function body(request: Request, limit = 1500000): Promise<unknown> {
   if (!request.headers.get('Content-Type')?.includes('application/json')) throw new Error('请求格式无效')
   const reader = request.body?.getReader()
@@ -30,31 +19,13 @@ async function body(request: Request, limit = 1500000): Promise<unknown> {
     throw new Error('请求格式无效')
   }
 }
-async function login(request: Request): Promise<Response> {
-  const input = await body(request, 6000) as { password?: string; token?: string }
-  if (typeof input.password !== 'string' || input.password.length > 256 || typeof input.token !== 'string' || input.token.length > 2048) return json({ error: '请填写密码并完成验证' }, 400)
-  const ip = request.headers.get('CF-Connecting-IP') || 'local'
-  const now = Math.floor(Date.now() / 1000)
-  const attemptKey = ip + ':' + Math.floor(now / 900)
-  if (await dashboardStore().recordLoginAttempt(attemptKey, now) > 10) return json({ error: '尝试过多，请稍后再试' }, 429)
-  const verify = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: env.TURNSTILE_SECRET, response: input.token, remoteip: isLocal(request) ? undefined : ip }), signal: AbortSignal.timeout(12000) })
-  if (!verify.ok) { await verify.body?.cancel(); throw new Error('turnstile_unavailable') }
-  const challenge = await verify.json() as { success: boolean; hostname?: string; action?: string }
-  if (!challenge.success || (!isLocal(request) && (challenge.hostname !== new URL(request.url).hostname || challenge.action !== 'login'))) return json({ error: '验证未通过，请重试' }, 403)
-  const loginState = await dashboardStore().getLoginState()
-  if (!await passwordMatches(input.password, loginState.password)) return json({ error: '密码错误' }, 401)
-  const token = await signSession(env.SESSION_SECRET, loginState.epoch)
-  return json({ ok: true }, 200, { 'Set-Cookie': `${cookieName}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000` })
-}
 async function handle(request: Request): Promise<Response> {
   const url = new URL(request.url)
   if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request)
   if (!['GET', 'HEAD'].includes(request.method) && request.headers.get('Origin') !== url.origin) return json({ error: '请求来源无效' }, 403)
-  if (url.pathname === '/api/bootstrap' && request.method === 'GET') return json({ authenticated: await authenticated(request), sitekey: env.TURNSTILE_SITE_KEY })
-  if (url.pathname === '/api/login' && request.method === 'POST') return login(request)
+  if (url.pathname === '/api/bootstrap' && request.method === 'GET') return json({ authenticated: await authenticated(request) })
   if (!await authenticated(request)) return json({ error: '请先登录' }, 401)
   if (url.pathname === '/api/account-usage' && request.method === 'GET') return json(await accountUsage(env, url.searchParams.get('refresh') === '1'))
-  if (url.pathname === '/api/logout' && request.method === 'POST') return json({ ok: true }, 200, { 'Set-Cookie': `${cookieName}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` })
   if (url.pathname === '/api/dashboard' && request.method === 'GET') {
     const row = await dashboardStore().readDashboard()
     return json({ dashboard: withQuotaSection(row ? validateDashboard(JSON.parse(row.data)) : emptyDashboard()), revision: row?.revision || 0 })
@@ -66,16 +37,6 @@ async function handle(request: Request): Promise<Response> {
     const revision = await dashboardStore().saveDashboard(JSON.stringify(dashboard), input.revision)
     if (revision === null) return json({ error: '其他设备已修改配置，请重新加载后再编辑' }, 409)
     return json({ revision })
-  }
-  if (url.pathname === '/api/password' && request.method === 'POST') {
-    const input = await body(request, 2000) as { current: string; password: string }
-    if (typeof input.current !== 'string' || typeof input.password !== 'string' || input.current.length > 256 || input.password.length < 8 || input.password.length > 128) throw new Error('新密码应为 8–128 个字符')
-    const loginState = await dashboardStore().getLoginState()
-    if (!await passwordMatches(input.current, loginState.password)) return json({ error: '当前密码错误' }, 400)
-    const salt = crypto.randomUUID(); const hash = await hashPassword(input.password, salt)
-    if (!await dashboardStore().setPassword(loginState.epoch, JSON.stringify({ salt, hash }), crypto.randomUUID()))
-      return json({ error: '密码已修改，请重新登录' }, 409)
-    return json({ ok: true }, 200, { 'Set-Cookie': `${cookieName}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0` })
   }
   if (url.pathname === '/api/metadata' && request.method === 'POST') {
     const input = await body(request, 3000) as { url: string }
@@ -106,7 +67,7 @@ export default {
       secured.headers.set('X-Content-Type-Options', 'nosniff')
       secured.headers.set('Referrer-Policy', 'no-referrer')
       secured.headers.set('X-Frame-Options', 'DENY')
-      secured.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+      secured.headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
       return secured
     } catch (error) {
       if (error instanceof Error && !('cause' in error) && /无效|名称|网址|图标|布局|密码|请求|最多|配置|栏目/.test(error.message)) return json({ error: error.message }, 400)

@@ -1,28 +1,24 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
-import { CirclePlus, WandSparkles, Plus, LogOut, KeyRound, Download, Upload, LoaderCircle, Layers, ChevronDown, Minus, RotateCw, Cloud, Pencil, ChevronRight } from '@lucide/vue'
+import { CirclePlus, WandSparkles, Plus, LogOut, Download, Upload, LoaderCircle, Layers, ChevronDown, Minus, RotateCw, Cloud, Pencil, ChevronRight } from '@lucide/vue'
 import { GridItem, GridLayout } from 'grid-layout-plus'
 import Draggable from 'vuedraggable'
 import { emptyDashboard, validateDashboard, websiteUrl, withQuotaSection } from '../shared/dashboard'
 import type { Dashboard, DashboardSection, Site, WebsiteSection } from '../shared/dashboard'
 import SiteIcon from './SiteIcon.vue'
 import DialogShell from './DialogShell.vue'
-import TurnstileWidget from './TurnstileWidget.vue'
 import { homepageLayout, dashboardGrid } from './layout'
 import CloudflareQuota from './CloudflareQuota.vue'
 import QuotaDetails from './QuotaDetails.vue'
 import type { AccountUsage } from '../shared/account-usage'
 const IconPicker = defineAsyncComponent(() => import('./IconPicker.vue'))
 const dashboard = ref<Dashboard>(emptyDashboard()); const revision = ref(0)
-const authenticated = ref(false); const loading = ref(true); const bootError = ref(''); const sitekey = ref('')
-const password = ref(''); const token = ref(''); const loginError = ref(''); const busy = ref(false)
-const turnstile = ref<InstanceType<typeof TurnstileWidget>>()
+const authenticated = ref(false); const loading = ref(true); const bootError = ref(''); const busy = ref(false)
 const editing = ref(false); let snapshot = ''
-const accountOpen = ref(false); const sectionMenuOpen = ref(false); const modal = ref<'site' | 'sites' | 'password' | 'tiles' | 'quota' | null>(null)
+const accountOpen = ref(false); const sectionMenuOpen = ref(false); const modal = ref<'site' | 'sites' | 'tiles' | 'quota' | null>(null)
 const returnToSites = ref(false)
 const notice = ref(''); let noticeTimer: ReturnType<typeof setTimeout> | undefined
 const modalError = ref(''); const autoBusy = ref(false); const form = ref<Site>(newSite()); const originalId = ref('')
-const currentPassword = ref(''); const nextPassword = ref(''); const repeatPassword = ref('')
 const width = ref(window.innerWidth); const layout = computed(() => homepageLayout(width.value))
 const scrollview = ref<HTMLElement>()
 const websiteSection = computed(() => dashboard.value.sections.find((section): section is WebsiteSection => section.type === 'websites')!)
@@ -54,7 +50,7 @@ async function api<T>(url: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } })
   const data = await response.json() as T & { error?: string }
   if (!response.ok) {
-    if (response.status === 401 && url !== '/api/login') { authenticated.value = false; editing.value = false; modal.value = null; dashboard.value = emptyDashboard() }
+    if (response.status === 401 && url !== '/api/login') { authenticated.value = false; bootError.value = 'Access 登录已失效，请刷新页面'; editing.value = false; modal.value = null; dashboard.value = emptyDashboard() }
     throw new Error(data.error || '请求失败，请重试')
   }
   return data
@@ -65,15 +61,9 @@ async function loadDashboard() {
 }
 async function boot() {
   loading.value = true; bootError.value = ''
-  try { const result = await api<{ authenticated: boolean; sitekey: string }>('/api/bootstrap'); sitekey.value = result.sitekey; authenticated.value = result.authenticated; if (result.authenticated) await loadDashboard() }
+  try { const result = await api<{ authenticated: boolean }>('/api/bootstrap'); authenticated.value = result.authenticated; if (result.authenticated) await loadDashboard(); else bootError.value = 'Access 登录已失效，请刷新页面' }
   catch (error) { bootError.value = (error as Error).message }
   finally { loading.value = false }
-}
-async function login() {
-  busy.value = true; loginError.value = ''
-  try { await api('/api/login', { method: 'POST', body: JSON.stringify({ password: password.value, token: token.value }) }); password.value = ''; await loadDashboard(); authenticated.value = true }
-  catch (error) { loginError.value = (error as Error).message; turnstile.value?.reset() }
-  finally { busy.value = false }
 }
 async function save() {
   const result = await api<{ revision: number }>('/api/dashboard', { method: 'PUT', body: JSON.stringify({ dashboard: validateDashboard(dashboard.value), revision: revision.value }) })
@@ -130,16 +120,7 @@ async function removeSite() {
   catch (error) { dashboard.value = JSON.parse(before); modalError.value = (error as Error).message }
   finally { busy.value = false }
 }
-async function logout() {
-  try { await api('/api/logout', { method: 'POST', body: '{}' }); accountOpen.value = false; authenticated.value = false; editing.value = false; dashboard.value = emptyDashboard() } catch (error) { flash((error as Error).message) }
-}
-function openPassword() { currentPassword.value = ''; nextPassword.value = ''; repeatPassword.value = ''; modalError.value = ''; accountOpen.value = false; modal.value = 'password' }
-async function changePassword() {
-  if (nextPassword.value !== repeatPassword.value) { modalError.value = '两次输入的密码不一致'; return }
-  busy.value = true; modalError.value = ''
-  try { await api('/api/password', { method: 'POST', body: JSON.stringify({ current: currentPassword.value, password: nextPassword.value }) }); modal.value = null; authenticated.value = false; editing.value = false; dashboard.value = emptyDashboard(); flash('密码已修改，请重新登录') }
-  catch (error) { modalError.value = (error as Error).message } finally { busy.value = false }
-}
+function logout() { window.location.assign('/cdn-cgi/access/logout') }
 function exportConfig() {
   const href = URL.createObjectURL(new Blob([JSON.stringify(dashboard.value, null, 2)], { type: 'application/json' })); const anchor = document.createElement('a'); anchor.href = href; anchor.download = 'home-nav.json'; anchor.click(); setTimeout(() => URL.revokeObjectURL(href), 1000); accountOpen.value = false
 }
@@ -179,7 +160,6 @@ onUnmounted(() => { usageController?.abort(); clearTimeout(noticeTimer); window.
         <button class="avatar-button" aria-label="账户设置" :aria-expanded="accountOpen" aria-haspopup="menu" @click="accountOpen = !accountOpen"><img src="/avatar.png" alt="头像" /></button>
         <div v-if="accountOpen" class="account-menu" role="menu">
           <button role="menuitem" @click="openSites"><Pencil :size="17" />编辑网站</button>
-          <button role="menuitem" @click="openPassword"><KeyRound :size="17" />修改密码</button>
           <button role="menuitem" @click="exportConfig"><Download :size="17" />导出配置</button>
           <button role="menuitem" :disabled="editing" @click="upload?.click()"><Upload :size="17" />导入配置</button>
           <hr /><button role="menuitem" @click="logout"><LogOut :size="17" />退出登录</button>
@@ -198,17 +178,6 @@ onUnmounted(() => { usageController?.abort(); clearTimeout(noticeTimer); window.
   </div>
 
   <main v-if="loading || bootError" class="center-state"><LoaderCircle v-if="loading" class="spin" :size="28" /><div v-else class="error-state"><p>{{ bootError }}</p><button class="pill" @click="boot"><RotateCw :size="17" />重试</button></div></main>
-  <main v-else-if="!authenticated" class="login-main">
-    <form class="login-card glass" @submit.prevent="login">
-      <img class="login-photo" src="/avatar.png" alt="头像" />
-      <h1>首页导航</h1>
-      <input v-model="password" type="password" placeholder="密码" aria-label="密码" autocomplete="current-password" required maxlength="256" :disabled="busy" />
-      <TurnstileWidget ref="turnstile" :sitekey="sitekey" @token="token = $event" @error="loginError = '验证加载失败，请检查网络后刷新'" />
-      <p v-if="loginError" class="form-error" role="alert">{{ loginError }}</p>
-      <button class="primary-button" :disabled="busy || !password || !token" type="submit"><LoaderCircle v-if="busy" class="spin" :size="18" />登录</button>
-    </form>
-  </main>
-
   <main v-else class="home-page" :class="{ editing }">
     <div class="application-content">
     <div class="tile-grid" :class="[layout.mode, { customizing: editing }]">
@@ -264,5 +233,4 @@ onUnmounted(() => { usageController?.abort(); clearTimeout(noticeTimer); window.
       <footer class="dialog-footer"><button v-if="originalId" class="text-button danger" type="button" :disabled="busy" @click="removeSite">删除网站</button><button class="primary-button" type="submit" :disabled="busy || autoBusy">{{ busy ? '保存中…' : editing ? '应用修改' : '保存' }}</button></footer>
     </form>
   </DialogShell>
-  <DialogShell v-if="modal === 'password'" title="修改密码" :busy="busy" @close="closeModal"><form class="password-form" @submit.prevent="changePassword"><label>当前密码<input v-model="currentPassword" type="password" autocomplete="current-password" required maxlength="256" /></label><label>新密码<input v-model="nextPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="128" placeholder="至少 8 个字符" /></label><label>确认新密码<input v-model="repeatPassword" type="password" autocomplete="new-password" required minlength="8" maxlength="128" /></label><p v-if="modalError" class="form-error" role="alert">{{ modalError }}</p><footer class="dialog-footer"><button class="primary-button" :disabled="busy">保存</button></footer></form></DialogShell>
 </template>

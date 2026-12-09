@@ -4,7 +4,7 @@
 
 ## 使用导航
 
-- 使用实例密码与 Turnstile 登录。右上角头像菜单可编辑网站、导入或导出 JSON、修改密码和退出登录。
+- 通过 Cloudflare Access 登录。右上角头像菜单可编辑网站、导入或导出 JSON 和退出登录。
 - 单站编辑支持修改名称、网址和图标。图标可来自目标网站、手工填写的地址或 Lucide 图形。自动获取仅访问公网 HTTPS，手动获取元数据时会保留已填写的名称。
 - 进入「自定义」后可拖动网站图标，也可使用 Alt + 左右方向键排序。铅笔按钮的修改先进入草稿，点击「完成」才保存，Esc 取消。移除网站卡片会保留站点数据，可通过「添加拼贴」恢复卡片。
 - 内网网站可使用手填的名称和图标，打开链接时由设备直接访问内网。保存时校验配置版本，两台设备同时修改时会提示冲突。
@@ -13,7 +13,7 @@
 
 ## 本地开发
 
-仓库 CI 使用 Node.js 24.22.0。开发模式使用 Turnstile 官方测试配置；登录仍经过服务端 Siteverify 校验。
+仓库 CI 使用 Node.js 24.22.0。API 验证 Cloudflare Access 签名；认证测试使用隔离的模拟签名。
 
 ```sh
 npm ci
@@ -21,7 +21,7 @@ cp .dev.vars.example .dev.vars
 npm run dev
 ```
 
-设置本地密码和独立的随机会话密钥，按终端给出的地址打开页面。本地 SQLite 表首次访问时创建。
+本地 SQLite 表首次访问时创建；没有有效 Access 令牌时受保护的 API 会拒绝请求。
 
 ```sh
 npm run build
@@ -41,7 +41,7 @@ npm run test:worker
 | `CF_ANALYTICS_TOKEN`、`CF_ANALYTICS_ACCOUNT_ID` | 可选的账号额度查询，令牌仅需目标账号的 Analytics Read 权限 |
 | `DASHBOARD_STORE` | 持久化单个站点的配置、当前密码派生值与会话版本 |
 
-用 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 准备部署环境。为目标域名启用 Turnstile，并核对配置文件中的自定义域名和绑定。当前配置下两个域名使用同一个 `personal-dashboard` 对象，`workers.dev` 和版本预览均关闭。
+用 `CLOUDFLARE_API_TOKEN` 和 `CLOUDFLARE_ACCOUNT_ID` 准备部署环境。为目标域名配置 Cloudflare Access，并核对自定义域名和绑定。`workers.dev` 和版本预览均关闭。
 
 ```sh
 npx cf deploy --dry-run

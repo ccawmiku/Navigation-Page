@@ -168,52 +168,24 @@ function selectImportFile(file: File) {
 }
 
 describe('App core flows', () => {
-  it('handles bootstrap retry, login errors with turnstile reset, successful login and logout', async () => {
+  it('retries bootstrap and displays the Access session error without a password form', async () => {
     authenticatedState = false
     bootstrapFails = true
     await boot()
-
     expect(wrapper!.find('.error-state p').text()).toBe('服务初始化失败')
     await wrapper!.get('.error-state button.pill').trigger('click')
     await flushPromises()
-    expect(wrapper!.find('form.login-card').exists()).toBe(true)
-
-    // Turnstile error callback displays alert
-    await wrapper!.get('[data-test="fail-turnstile"]').trigger('click')
-    expect(wrapper!.get('.login-card .form-error').text()).toContain('验证加载失败')
-
-    // Wrong password shows error and resets turnstile
-    await wrapper!.get('.login-card input[type="password"]').setValue('wrong-password')
-    await wrapper!.get('[data-test="verify-turnstile"]').trigger('click')
-    await wrapper!.get('form.login-card').trigger('submit')
-    await flushPromises()
-    expect(lastLoginBody).toEqual({ password: 'wrong-password', token: 'turnstile-ok' })
-    expect(wrapper!.get('.login-card .form-error').text()).toBe('密码错误')
-    expect(turnstileReset).toHaveBeenCalledTimes(1)
-
-    // Correct password logs in and loads dashboard
-    await wrapper!.get('.login-card input[type="password"]').setValue('correct-password')
-    await wrapper!.get('form.login-card').trigger('submit')
-    await flushPromises()
-    expect(wrapper!.find('.home-page').exists()).toBe(true)
-    expect(wrapper!.findAll('.app-icon-link')).toHaveLength(2)
-
-    // Logout clears session back to login screen
-    await wrapper!.get('[aria-label="账户设置"]').trigger('click')
-    await wrapper!.findAll('.account-menu button').find(b => b.text() === '退出登录')!.trigger('click')
-    await flushPromises()
-    expect(logoutCalls).toBe(1)
-    expect(wrapper!.find('form.login-card').exists()).toBe(true)
+    expect(wrapper!.get('.error-state p').text()).toContain('Access')
+    expect(wrapper!.find('input[type="password"]').exists()).toBe(false)
   })
 
-  it('logs out cleanly when any authenticated API returns 401', async () => {
+  it('clears the dashboard when an authenticated API returns 401', async () => {
     await boot()
-    expect(wrapper!.find('.home-page').exists()).toBe(true)
-
     nextErrorStatus = { path: '/api/account-usage', status: 401, error: '请先登录' }
     await wrapper!.get('.quota-refresh').trigger('click')
     await flushPromises()
-    expect(wrapper!.find('form.login-card').exists()).toBe(true)
+    expect(wrapper!.get('.error-state p').text()).toContain('Access')
+    expect(wrapper!.find('.home-page').exists()).toBe(false)
   })
 
   it('adds a site with host fallback name, respects delete confirmation, and opens empty-state add button', async () => {
@@ -309,32 +281,10 @@ describe('App core flows', () => {
     expect(wrapper!.get('.app-icon-link').attributes('title')).toBe('导入站')
   })
 
-  it('validates password mismatch, server error and logs out after successful password change', async () => {
+  it('does not offer a local password change', async () => {
     await boot()
-
     await wrapper!.get('[aria-label="账户设置"]').trigger('click')
-    await wrapper!.findAll('.account-menu button').find(b => b.text() === '修改密码')!.trigger('click')
-
-    const inputs = wrapper!.findAll('.password-form input')
-    await inputs[0]!.setValue('correct-password')
-    await inputs[1]!.setValue('new-password-1')
-    await inputs[2]!.setValue('new-password-2')
-    await wrapper!.get('.password-form').trigger('submit')
-    expect(wrapper!.get('.password-form .form-error').text()).toBe('两次输入的密码不一致')
-    expect(lastPasswordBody).toBeNull()
-
-    await inputs[0]!.setValue('wrong-current')
-    await inputs[2]!.setValue('new-password-1')
-    await wrapper!.get('.password-form').trigger('submit')
-    await flushPromises()
-    expect(wrapper!.get('.password-form .form-error').text()).toBe('当前密码错误')
-
-    await inputs[0]!.setValue('correct-password')
-    await wrapper!.get('.password-form').trigger('submit')
-    await flushPromises()
-    expect(lastPasswordBody).toEqual({ current: 'correct-password', password: 'new-password-1' })
-    expect(wrapper!.find('form.login-card').exists()).toBe(true)
-    expect(wrapper!.get('.toast').text()).toBe('密码已修改，请重新登录')
+    expect(wrapper!.text()).not.toContain('修改密码')
   })
 
   it('supports tile hide/restore, Alt+Arrow reordering, Escape rollback and quota modal', async () => {
