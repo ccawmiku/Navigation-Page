@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { Miniflare, Response } from 'miniflare'
 
-const bundlePath = fileURLToPath(new URL('../.cloudflare/output/v0/workers/default/bundle/index.js', import.meta.url))
+const bundlePath = fileURLToPath(new URL('../.cloudflare/output/v1/workers/default/bundle/index.js', import.meta.url))
 
 test('Home Nav keeps Access and revision checks with SQLite DO storage', async () => {
   try {

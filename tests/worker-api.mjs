@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { Miniflare, Response } from 'miniflare'
 
-const bundleUrl = new URL('../.cloudflare/output/v0/workers/default/bundle/index.js', import.meta.url)
-const assetsUrl = new URL('../.cloudflare/output/v0/workers/default/assets', import.meta.url)
+const bundleUrl = new URL('../.cloudflare/output/v1/workers/default/bundle/index.js', import.meta.url)
+const assetsUrl = new URL('../.cloudflare/output/v1/workers/default/assets', import.meta.url)
 
 async function loadBundle() {
   const bundlePath = fileURLToPath(bundleUrl)
